@@ -207,29 +207,30 @@ function onOrient(e){
 }
 const curHeading = () => S.sim ? S.simHeading : H;
 
-/* ---------- step detection (peak/valley + Weinberg step length) ---------- */
-let lp=null, gEst=9.81, lastMT=0, lastSig=0, rising=false, peak=-1e9, valley=1e9, lastStepT=0;
+/* ---------- step detection (peak vs. recent low + Weinberg step length) ---------- */
+let lp=null, gEst=null, lastMT=0, lastSig=0, rising=false, peak=-1e9, lastStepT=0, motionN=0;
+const hist=[];                                   // last ~1 s of filtered signal
 function onMotion(e){
   const a = e.accelerationIncludingGravity; if (!a || a.x==null) return;
-  const now = performance.now(), dt = lastMT ? Math.min(.1,(now-lastMT)/1000) : .016; lastMT = now;
+  motionN++;
+  const now = performance.now(), dt = lastMT ? Math.min(.1,Math.max(.005,(now-lastMT)/1000)) : .016; lastMT = now;
   const m = Math.hypot(a.x,a.y,a.z);
-  gEst += (m-gEst)*Math.min(1, dt/1.5);
-  lp = lp==null ? m : lp + (m-lp)*(dt/(0.06+dt));                // ~2.6 Hz low-pass
+  if (gEst==null){ gEst=m; lp=m; }
+  gEst += (m-gEst)*Math.min(1, dt/1.5);                         // gravity baseline
+  lp += (m-lp)*(dt/(0.05+dt));                                  // ~3 Hz low-pass
   const sig = lp - gEst;
-  if (sig < valley) valley = sig;
+  hist.push([now,sig]); while (hist.length && now-hist[0][0]>1000) hist.shift();
   if (sig > lastSig){ rising = true; if (sig>peak) peak = sig; }
-  else if (rising && sig < lastSig){
+  else if (rising && sig < lastSig){                            // just passed a peak
     rising = false;
-    const amp = peak - valley, gap = now - lastStepT;
-    if (peak > 0.45 && amp > 0.9 && gap > 280){
+    let low = 1e9; for (const h of hist) if (h[1]<low) low = h[1];
+    const amp = peak - low;
+    if (peak > 0.35 && amp > 0.8 && now-lastStepT > 280){
       lastStepT = now;
-      const len = Math.min(.9, Math.max(.45, 0.5*Math.pow(amp,0.25)));
-      takeStep(len);
-      valley = sig;
+      takeStep(Math.min(.9, Math.max(.45, 0.5*Math.pow(amp,0.25))));
     }
     peak = -1e9;
   }
-  if (now-lastStepT > 2500) valley = Math.max(valley, sig-0.5);    // forget stale valleys when standing
   lastSig = sig;
 }
 
@@ -553,7 +554,12 @@ function ui(){
 }
 function indoorCheck(){
   const age=Date.now()-gps.last, ok=gps.last && age<8000 && gps.acc!=null && gps.acc<=25;
-  setTxt('gpsTxt', S.sim ? '· Demo mode' : ok ? '· Outdoors' : '· Indoors');
+  let t = S.sim ? '· Demo mode' : ok ? '· Outdoors' : '· Indoors';
+  if (!S.sim && S.running){
+    if (motionN===0) t='· No motion sensor yet';
+    else if (curHeading()==null) t='· Waiting for compass';
+  }
+  setTxt('gpsTxt', t);
 }
 setInterval(indoorCheck,1000);
 // keep the compass-waiting banner honest
@@ -586,7 +592,7 @@ async function askPermissions(){
   const reqs=[];
   if (window.DeviceMotionEvent && typeof DeviceMotionEvent.requestPermission==='function') reqs.push(DeviceMotionEvent.requestPermission());
   if (window.DeviceOrientationEvent && typeof DeviceOrientationEvent.requestPermission==='function') reqs.push(DeviceOrientationEvent.requestPermission());
-  return (await Promise.all(reqs)).every(x=>x==='granted');
+  return (await Promise.all(reqs.map(r=>r.catch(()=>'error')))).every(x=>x!=='denied');
 }
 $('btnStart').onclick=async()=>{
   S.sim=false;
