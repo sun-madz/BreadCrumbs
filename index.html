@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#14202b">
+<title>Breadcrumbs – find your way back out</title>
+<style>
+  :root{--bg:#14202b;--card:#1d2d3b;--ink:#eaf2f8;--mute:#9fb3c4;--go:#3ccf8e;--warn:#ffb454;--me:#5bb4ff;--line:#6fe0c0}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+  #app{display:flex;flex-direction:column;height:100%;padding:env(safe-area-inset-top) 12px calc(env(safe-area-inset-bottom) + 12px)}
+  .hide{display:none!important}
+  button{font:inherit;color:var(--ink);background:var(--card);border:1px solid #2f4659;border-radius:14px;padding:14px 12px;min-height:52px}
+  button:active{transform:scale(.98)}
+  button.primary{background:var(--go);color:#06281a;border:none;font-weight:700}
+  button.warn{background:var(--warn);color:#2b1b00;border:none;font-weight:700}
+  #start{margin:auto 0;text-align:center;display:flex;flex-direction:column;gap:14px;padding:8px}
+  #start h1{margin:0;font-size:28px}
+  #start p{color:var(--mute);margin:0}
+  .small{font-size:13px;color:var(--mute)}
+  #top{display:flex;gap:8px;flex-wrap:wrap;padding:10px 0}
+  .chip{background:var(--card);border-radius:999px;padding:6px 12px;font-size:14px}
+  .chip b{color:var(--go)}
+  #mapwrap{flex:1;min-height:200px;background:#0f1923;border-radius:16px;position:relative;overflow:hidden}
+  canvas{width:100%;height:100%;display:block}
+  #guide{background:var(--card);border-radius:16px;padding:12px;margin-top:10px;display:flex;gap:14px;align-items:center}
+  #arrow{width:84px;height:84px;flex:none;transition:transform .15s linear}
+  #msg{font-size:20px;font-weight:700}
+  #sub{color:var(--mute);font-size:14px}
+  #btns{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+  #btns .wide{grid-column:1/3}
+
+  /* ---- v2 look: dark glass, glowing routes ---- */
+  :root{--bg:#06090e;--card:rgba(20,26,34,.92);--go:#2de39a;--ink:#f1f5f9;--mute:#8793a1}
+  body{background:#06090e}
+  #title{font:600 12px/1 system-ui;letter-spacing:.22em;color:#cfe3ff;padding:12px 2px 0;text-transform:uppercase}
+  #top{padding:10px 0 10px;gap:6px}
+  .chip{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.08);font-size:13px;color:var(--mute)}
+  .chip b{color:var(--go)}
+  #mapwrap{background:radial-gradient(120% 90% at 50% 0%,#0d2146 0%,#060d1c 70%);border:1px solid rgba(80,140,255,.15);box-shadow:inset 0 0 60px rgba(30,80,200,.12)}
+  #guide{display:block;background:linear-gradient(180deg,#141a22,#0c1117);border:1px solid rgba(255,255,255,.07);border-radius:22px;padding:14px}
+  #gtop{display:flex;gap:14px;align-items:center}
+  #msg{font-size:19px}
+  #arrow{width:68px;height:68px}
+  #tl{margin-top:12px;display:flex;flex-direction:column;gap:2px;border-top:1px solid rgba(255,255,255,.07);padding-top:8px}
+  .tl-row{display:flex;align-items:center;gap:12px;padding:9px 8px;border-radius:10px;color:#e8edf3;font-size:15px;position:relative}
+  .tl-row i{width:11px;height:11px;border-radius:50%;background:#fff;flex:none}
+  .tl-row span{flex:1}
+  .tl-row em{font-style:normal;color:var(--mute);font-size:14px}
+  .tl-row.cur{background:linear-gradient(90deg,rgba(45,227,154,.22),rgba(45,227,154,.04));border:1px solid rgba(45,227,154,.35);color:var(--go);font-weight:600}
+  .tl-row.cur i{background:var(--go);box-shadow:0 0 10px var(--go)}
+  .tl-row.cur em{color:var(--go)}
+  button{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.09);border-radius:16px}
+  button.primary,button.warn{background:var(--go);color:#03231a;box-shadow:0 0 22px rgba(45,227,154,.35)}
+  #btnReturn{background:var(--go);color:#03231a}
+</style>
+</head>
+<body>
+<div id="app">
+
+  <div id="start">
+    <h1>Breadcrumbs</h1>
+    <p>Stand at the entrance, tap Start, then walk in. I draw where you go. Tap <b>Take me back out</b> any time and I'll guide you along the exact path you already walked.</p>
+    <button class="primary" id="btnStart">Start here (this is the entrance)</button>
+    <button class="hide" id="btnResume">Continue my last walk</button>
+    <button id="btnSim">Try it without sensors (arrow keys / on-screen)</button>
+    <p class="small">Needs motion + compass permission and works best with the phone held in your hand, not in a pocket. Everything stays on your phone; nothing is uploaded.</p>
+  </div>
+
+  <div id="main" class="hide" style="display:flex;flex-direction:column;height:100%">
+    <div id="title">Indoor navigation</div>
+    <div id="top">
+      <span class="chip" id="chipIn">Checking location…</span>
+      <span class="chip">Floor: <b id="chipFloor">Ground</b></span>
+      <span class="chip"><span id="chipSteps">0</span> steps · <span id="chipDist">0</span> m</span>
+    </div>
+    <div id="mapwrap"><canvas id="cv"></canvas></div>
+
+    <div id="guide" class="hide">
+      <div id="gtop">
+        <svg id="arrow" viewBox="-50 -50 100 100"><circle r="46" fill="#0a1a2e" stroke="#2de39a" stroke-opacity=".4" stroke-width="2"/><path d="M0 -34 L20 16 L0 7 L-20 16 Z" fill="#2de39a"/></svg>
+        <div><div id="msg"></div><div id="sub"></div></div>
+      </div>
+      <div id="tl"></div>
+    </div>
+
+    <div id="btns">
+      <button id="btnUp">⬆ I went UP a floor</button>
+      <button id="btnDown">⬇ I went DOWN a floor</button>
+      <button class="warn wide" id="btnReturn">Take me back out</button>
+      <button class="hide" id="btnCancelReturn">Keep exploring instead</button>
+      <button class="hide" id="btnSimStep">Sim: step ▲ &nbsp; ◀ ▶ turn</button>
+      <button class="small" id="btnReset" style="min-height:40px">Start over</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+'use strict';
+const $ = id => document.getElementById(id);
+const STORE = 'breadcrumbs-v1';
+const STEP_LEN = 0.7; // metres per step (average adult)
+const S = { path:[], floor:0, x:0, y:0, steps:0, dist:0, heading:null, simHeading:0,
+            returning:false, W:[], wi:0, sim:false, running:false };
+const gps = { acc:null, last:0 };
+
+/* ---------- helpers ---------- */
+const rad = d => d*Math.PI/180, deg = r => r*180/Math.PI;
+const norm = a => ((a%360)+360)%360;
+const floorName = f => f===0 ? 'Ground' : f>0 ? 'Floor '+f : 'Basement '+(-f);
+const dist = (a,b) => Math.hypot(a.x-b.x,a.y-b.y);
+function save(){ try{ localStorage.setItem(STORE, JSON.stringify({path:S.path,floor:S.floor,x:S.x,y:S.y,steps:S.steps,dist:S.dist})) }catch(e){} }
+function load(){ try{ return JSON.parse(localStorage.getItem(STORE)) }catch(e){ return null } }
+
+/* ---------- sensors ---------- */
+async function askPermissions(){
+  const reqs = [];
+  if (window.DeviceMotionEvent && typeof DeviceMotionEvent.requestPermission==='function') reqs.push(DeviceMotionEvent.requestPermission());
+  if (window.DeviceOrientationEvent && typeof DeviceOrientationEvent.requestPermission==='function') reqs.push(DeviceOrientationEvent.requestPermission());
+  const r = await Promise.all(reqs);
+  return r.every(x => x==='granted');
+}
+
+let gEst = 9.81, sm = 0, prevSm = 0, lastStepT = 0;
+function onMotion(e){
+  const a = e.accelerationIncludingGravity; if(!a||a.x==null) return;
+  const mag = Math.hypot(a.x,a.y,a.z);
+  gEst += (mag-gEst)*0.02;
+  prevSm = sm; sm = sm*0.7 + (mag-gEst)*0.3;
+  const t = performance.now();
+  if (sm>1.0 && prevSm<=1.0 && t-lastStepT>320 && S.heading!=null){ lastStepT=t; takeStep(); }
+}
+let hSin=0,hCos=0,haveH=false;
+function setHeading(h){
+  // circular smoothing
+  const k = haveH?0.25:1; haveH=true;
+  hSin += (Math.sin(rad(h))-hSin)*k; hCos += (Math.cos(rad(h))-hCos)*k;
+  S.heading = norm(deg(Math.atan2(hSin,hCos)));
+}
+function onOrient(e){
+  if (typeof e.webkitCompassHeading==='number') { setHeading(e.webkitCompassHeading); return; }
+  if (e.alpha==null) return;
+  if (e.type==='deviceorientation' && !e.absolute) return; // relative = useless for north
+  const a=rad(e.alpha), b=rad(e.beta||0), g=rad(e.gamma||0);
+  const rA = -Math.cos(a)*Math.sin(g) - Math.sin(a)*Math.sin(b)*Math.cos(g);
+  const rB = -Math.sin(a)*Math.sin(g) + Math.cos(a)*Math.sin(b)*Math.cos(g);
+  let h = Math.atan2(rA,rB); if (h<0) h+=2*Math.PI;
+  setHeading(deg(h));
+}
+function startGps(){
+  if(!navigator.geolocation) return;
+  navigator.geolocation.watchPosition(p=>{ gps.acc=p.coords.accuracy; gps.last=Date.now(); },
+    ()=>{}, {enableHighAccuracy:true, maximumAge:2000, timeout:15000});
+}
+async function wake(){ try{ if('wakeLock' in navigator) await navigator.wakeLock.request('screen'); }catch(e){} }
+document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible' && S.running) wake(); });
+
+/* ---------- walking ---------- */
+function curHeading(){ return S.sim ? S.simHeading : S.heading; }
+function takeStep(){
+  const h = curHeading(); if (h==null) return;
+  S.x += Math.sin(rad(h))*STEP_LEN; S.y += Math.cos(rad(h))*STEP_LEN;
+  S.steps++; S.dist += STEP_LEN;
+  if (!S.returning) S.path.push({x:S.x,y:S.y,f:S.floor});
+  else advanceReturn();
+  save(); refresh();
+}
+function changeFloor(d){
+  S.floor += d;
+  if (!S.returning) S.path.push({x:S.x,y:S.y,f:S.floor});
+  save(); refresh();
+}
+
+/* ---------- route back ---------- */
+// Re-trace the walked path, cutting out loops/dead-ends so it's the shortest
+// route that only uses places you have actually walked (so no walls in the way).
+function buildReturn(){
+  const stack = [];
+  for (const p of S.path){
+    for (let i=0;i<stack.length-3;i++){
+      if (stack[i].f===p.f && dist(stack[i],p)<1.2){ stack.length = i+1; break; }
+    }
+    stack.push(p);
+  }
+  const rev = stack.reverse();
+  // thin out to roughly one waypoint per 2 m, always keep floor changes
+  const out = [];
+  for (const p of rev){
+    const l = out[out.length-1];
+    if (!l || l.f!==p.f || dist(l,p)>=2) out.push(p);
+  }
+  const last = rev[rev.length-1]; if (out[out.length-1]!==last) out.push(last);
+  return out;
+}
+function startReturn(){
+  S.returning = true; S.W = buildReturn(); S.wi = 0;
+  // skip waypoints already within reach on this floor
+  advanceReturn(); refresh();
+}
+function advanceReturn(){
+  while (S.wi < S.W.length){
+    const t = S.W[S.wi];
+    if (t.f===S.floor && dist(t,S) < 1.6) S.wi++; else break;
+  }
+}
+function guideText(){
+  if (S.wi >= S.W.length) return {msg:'✅ You are back at the entrance', sub:'Go ahead and step outside.', arrow:null};
+  const t = S.W[S.wi];
+  if (t.f !== S.floor){
+    const need = t.f>S.floor?'up':'down';
+    const goal = t.f===0 ? 'to the GROUND floor' : 'to '+floorName(t.f);
+    return {msg:'Take stairs/lift '+need+' '+goal, sub:'Then tap the floor button when you arrive. You are on '+floorName(S.floor)+'.', arrow:null};
+  }
+  let left = dist(S,t);
+  for (let i=S.wi;i<S.W.length-1;i++) if (S.W[i].f===S.W[i+1].f) left += dist(S.W[i],S.W[i+1]);
+  const brg = norm(deg(Math.atan2(t.x-S.x, t.y-S.y)));
+  const h = curHeading();
+  return {msg:'Keep going – about '+Math.round(left)+' m to the exit',
+          sub: h==null?'Waiting for compass…':'Follow the arrow. You are retracing steps you already took.',
+          arrow: h==null?0:norm(brg-h)};
+}
+
+/* ---------- drawing ---------- */
+const cv = $('cv'), ctx = cv.getContext('2d');
+function drawOld(){
+  const dpr = window.devicePixelRatio||1, w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width!==w*dpr || cv.height!==h*dpr){ cv.width=w*dpr; cv.height=h*dpr; }
+  ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,w,h);
+  const pts = S.path.concat([{x:S.x,y:S.y,f:S.floor},{x:0,y:0,f:0}]);
+  let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;
+  for (const p of pts){ x0=Math.min(x0,p.x);x1=Math.max(x1,p.x);y0=Math.min(y0,p.y);y1=Math.max(y1,p.y); }
+  const bw = Math.max(x1-x0,12), bh = Math.max(y1-y0,12), pad=28;
+  const sc = Math.min((w-pad*2)/bw,(h-pad*2)/bh,40);
+  const cx = (x0+x1)/2, cy = (y0+y1)/2;
+  const X = x => w/2 + (x-cx)*sc, Y = y => h/2 - (y-cy)*sc; // north is up
+
+  // grid every 5 m
+  ctx.strokeStyle='#1a2a38'; ctx.lineWidth=1;
+  const gx0=Math.floor((cx-w/2/sc)/5)*5, gx1=cx+w/2/sc, gy0=Math.floor((cy-h/2/sc)/5)*5, gy1=cy+h/2/sc;
+  for(let g=gx0;g<gx1;g+=5){ctx.beginPath();ctx.moveTo(X(g),0);ctx.lineTo(X(g),h);ctx.stroke();}
+  for(let g=gy0;g<gy1;g+=5){ctx.beginPath();ctx.moveTo(0,Y(g));ctx.lineTo(w,Y(g));ctx.stroke();}
+
+  // walked path, other floors faded
+  ctx.lineCap='round'; ctx.lineJoin='round';
+  for (let i=1;i<S.path.length;i++){
+    const a=S.path[i-1], b=S.path[i];
+    if (a.f!==b.f) continue;
+    ctx.strokeStyle = a.f===S.floor ? '#6fe0c0' : 'rgba(111,224,192,.2)';
+    ctx.lineWidth = a.f===S.floor ? 4 : 2;
+    ctx.beginPath(); ctx.moveTo(X(a.x),Y(a.y)); ctx.lineTo(X(b.x),Y(b.y)); ctx.stroke();
+  }
+  // floor-change markers
+  ctx.font='bold 12px system-ui'; ctx.textAlign='center';
+  for (let i=1;i<S.path.length;i++){
+    const a=S.path[i-1], b=S.path[i];
+    if (a.f!==b.f){ ctx.fillStyle='#ffb454'; ctx.beginPath(); ctx.arc(X(b.x),Y(b.y),9,0,7); ctx.fill();
+      ctx.fillStyle='#2b1b00'; ctx.fillText(b.f>a.f?'▲':'▼',X(b.x),Y(b.y)+4); }
+  }
+  // return route
+  if (S.returning && S.wi<S.W.length){
+    ctx.setLineDash([8,8]); ctx.strokeStyle='#ffb454'; ctx.lineWidth=4; ctx.beginPath(); ctx.moveTo(X(S.x),Y(S.y));
+    for (let i=S.wi;i<S.W.length;i++) ctx.lineTo(X(S.W[i].x),Y(S.W[i].y));
+    ctx.stroke(); ctx.setLineDash([]);
+  }
+  // entrance
+  ctx.fillStyle='#3ccf8e'; ctx.beginPath(); ctx.arc(X(0),Y(0),11,0,7); ctx.fill();
+  ctx.fillStyle='#06281a'; ctx.font='bold 11px system-ui'; ctx.fillText('EXIT',X(0),Y(0)+4);
+  // you
+  const hd = curHeading();
+  if (hd!=null){
+    ctx.fillStyle='rgba(91,180,255,.35)'; ctx.beginPath(); ctx.moveTo(X(S.x),Y(S.y));
+    ctx.arc(X(S.x),Y(S.y),34,rad(hd-90-28),rad(hd-90+28)); ctx.closePath(); ctx.fill();
+  }
+  ctx.fillStyle='#5bb4ff'; ctx.strokeStyle='#fff'; ctx.lineWidth=3;
+  ctx.beginPath(); ctx.arc(X(S.x),Y(S.y),8,0,7); ctx.fill(); ctx.stroke();
+  // north tag
+  ctx.fillStyle='#9fb3c4'; ctx.font='12px system-ui'; ctx.textAlign='left'; ctx.fillText('N ↑',10,18);
+}
+
+function glow(c,b){ ctx.shadowColor=c; ctx.shadowBlur=b; }
+function draw(){
+  const dpr = window.devicePixelRatio||1, w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width!==w*dpr || cv.height!==h*dpr){ cv.width=w*dpr; cv.height=h*dpr; }
+  ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,w,h); glow('transparent',0);
+  const pts = S.path.concat([{x:S.x,y:S.y,f:S.floor},{x:0,y:0,f:0}]);
+  let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;
+  for (const p of pts){ x0=Math.min(x0,p.x);x1=Math.max(x1,p.x);y0=Math.min(y0,p.y);y1=Math.max(y1,p.y); }
+  const bw=Math.max(x1-x0,12), bh=Math.max(y1-y0,12), pad=40;
+  const sc=Math.min((w-pad*2)/bw,(h-pad*2)/bh,40), cx=(x0+x1)/2, cy=(y0+y1)/2;
+  const X=x=>w/2+(x-cx)*sc, Y=y=>h/2-(y-cy)*sc;
+
+  // street-map style grid: fine every 2.5 m, brighter every 10 m
+  const gx0=Math.floor((cx-w/2/sc)/2.5)*2.5, gx1=cx+w/2/sc, gy0=Math.floor((cy-h/2/sc)/2.5)*2.5, gy1=cy+h/2/sc;
+  for(let g=gx0;g<gx1;g+=2.5){ctx.strokeStyle=Math.round(g/2.5)%4===0?'rgba(70,120,230,.22)':'rgba(70,120,230,.09)';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(X(g),0);ctx.lineTo(X(g),h);ctx.stroke();}
+  for(let g=gy0;g<gy1;g+=2.5){ctx.strokeStyle=Math.round(g/2.5)%4===0?'rgba(70,120,230,.22)':'rgba(70,120,230,.09)';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(0,Y(g));ctx.lineTo(w,Y(g));ctx.stroke();}
+
+  ctx.lineCap='round'; ctx.lineJoin='round';
+  // walked path (green glow), other floors faded
+  for (let i=1;i<S.path.length;i++){
+    const a=S.path[i-1], b=S.path[i]; if (a.f!==b.f) continue;
+    const on = a.f===S.floor;
+    ctx.strokeStyle = on ? '#2de39a' : 'rgba(45,227,154,.18)'; ctx.lineWidth = on?4:2;
+    glow(on?'#2de39a':'transparent', on?14:0);
+    ctx.beginPath(); ctx.moveTo(X(a.x),Y(a.y)); ctx.lineTo(X(b.x),Y(b.y)); ctx.stroke();
+  }
+  glow('transparent',0);
+  // floor-change markers
+  ctx.font='bold 11px system-ui'; ctx.textAlign='center';
+  for (let i=1;i<S.path.length;i++){
+    const a=S.path[i-1], b=S.path[i];
+    if (a.f!==b.f){ glow('#ffb454',12); ctx.fillStyle='#ffb454'; ctx.beginPath(); ctx.arc(X(b.x),Y(b.y),10,0,7); ctx.fill();
+      glow('transparent',0); ctx.fillStyle='#2b1b00'; ctx.fillText(b.f>a.f?'▲':'▼',X(b.x),Y(b.y)+4); }
+  }
+  // route back: white core with blue glow + waypoint nodes
+  if (S.returning && S.wi<S.W.length){
+    ctx.strokeStyle='#fff'; ctx.lineWidth=4; glow('#3b9bff',22);
+    ctx.beginPath(); ctx.moveTo(X(S.x),Y(S.y));
+    for (let i=S.wi;i<S.W.length;i++) ctx.lineTo(X(S.W[i].x),Y(S.W[i].y));
+    ctx.stroke(); glow('transparent',0);
+    for (let i=S.wi;i<S.W.length;i+=3){ const p=S.W[i]; if(p.f!==S.floor) continue;
+      ctx.strokeStyle='rgba(120,190,255,.8)'; ctx.lineWidth=2; ctx.beginPath(); ctx.arc(X(p.x),Y(p.y),7,0,7); ctx.stroke();
+      ctx.fillStyle='#fff'; ctx.beginPath(); ctx.arc(X(p.x),Y(p.y),3,0,7); ctx.fill(); }
+  }
+  // exit: white pin with pulse rings
+  const ex=X(0), ey=Y(0), pulse=(performance.now()/1200)%1;
+  ctx.strokeStyle='rgba(255,255,255,'+(0.5*(1-pulse))+')'; ctx.lineWidth=2; ctx.beginPath(); ctx.arc(ex,ey,6+pulse*20,0,7); ctx.stroke();
+  glow('rgba(255,255,255,.7)',12); ctx.fillStyle='#fff';
+  ctx.beginPath(); ctx.arc(ex,ey-22,10,0,7); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(ex-7,ey-17); ctx.lineTo(ex,ey); ctx.lineTo(ex+7,ey-17); ctx.fill(); glow('transparent',0);
+  ctx.fillStyle='#0a1a2e'; ctx.beginPath(); ctx.arc(ex,ey-22,4,0,7); ctx.fill();
+  ctx.fillStyle='#cfe3ff'; ctx.font='600 10px system-ui'; ctx.fillText('EXIT',ex,ey+14);
+  // you: cyan navigation arrow
+  const hd=curHeading(), px=X(S.x), py=Y(S.y);
+  ctx.strokeStyle='rgba(56,214,255,.45)'; ctx.lineWidth=1.5; ctx.beginPath(); ctx.arc(px,py,20,0,7); ctx.stroke();
+  ctx.strokeStyle='rgba(56,214,255,.2)'; ctx.beginPath(); ctx.arc(px,py,30,0,7); ctx.stroke();
+  glow('#38d6ff',14); ctx.fillStyle='#38d6ff'; ctx.strokeStyle='#fff'; ctx.lineWidth=2;
+  if (hd!=null){
+    ctx.save(); ctx.translate(px,py); ctx.rotate(rad(hd));
+    ctx.beginPath(); ctx.moveTo(0,-13); ctx.lineTo(10,11); ctx.lineTo(0,6); ctx.lineTo(-10,11); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore();
+  } else { ctx.beginPath(); ctx.arc(px,py,7,0,7); ctx.fill(); ctx.stroke(); }
+  glow('transparent',0);
+  ctx.fillStyle='#6f86a8'; ctx.font='11px system-ui'; ctx.textAlign='left'; ctx.fillText('N ↑',10,18);
+}
+function timeline(){
+  const rows=[]; let prev={f:S.floor}, seg=0, counting=true, last=S.W[S.wi]?{x:S.x,y:S.y}:null;
+  for (let i=S.wi;i<S.W.length;i++){
+    const w=S.W[i];
+    if (w.f!==prev.f){ counting=false; rows.push({t:'Take stairs/lift '+(w.f>prev.f?'up':'down')+' to '+floorName(w.f),d:''}); }
+    else if (counting && last){ seg+=dist(last,w); }
+    last=w; prev=w;
+  }
+  rows.unshift({t:'Follow the arrow',d:Math.round(seg)+' m'});
+  rows.push({t:'Reach the exit',d:''});
+  return rows.slice(0,4).map((r,i)=>'<div class="tl-row'+(i===0?' cur':'')+'"><i></i><span>'+r.t+'</span><em>'+r.d+'</em></div>').join('');
+}
+function refresh(){
+  $('chipFloor').textContent = floorName(S.floor);
+  $('chipSteps').textContent = S.steps; $('chipDist').textContent = Math.round(S.dist);
+  const g = $('guide');
+  g.classList.toggle('hide', !S.returning);
+  $('btnReturn').classList.toggle('hide', S.returning);
+  $('btnCancelReturn').classList.toggle('hide', !S.returning);
+  if (S.returning){
+    const t = guideText();
+    $('msg').textContent = t.msg; $('sub').textContent = t.sub;
+    $('tl').innerHTML = S.wi<S.W.length ? timeline() : '';
+    const ar = $('arrow'); ar.style.visibility = t.arrow==null?'hidden':'visible';
+    if (t.arrow!=null) ar.style.transform = 'rotate('+t.arrow+'deg)';
+  }
+  draw();
+}
+function indoorCheck(){
+  const age = Date.now()-gps.last, el = $('chipIn');
+  const outside = gps.last && age<8000 && gps.acc!=null && gps.acc<=25;
+  if (S.sim) el.textContent = 'Sensor-free test mode';
+  else if (outside) el.textContent = '🌤 Outside (GPS is good)';
+  else el.textContent = '🏢 Probably inside (GPS weak)';
+}
+setInterval(indoorCheck, 1000);
+window.addEventListener('resize', draw);
+if (window.DeviceOrientationEvent) { /* heading changes redraw */ }
+setInterval(()=>{ if(S.running) draw(); }, 100);
+
+/* ---------- start / wiring ---------- */
+function enter(resume){
+  const d = resume ? load() : null;
+  Object.assign(S, {path:[{x:0,y:0,f:0}],floor:0,x:0,y:0,steps:0,dist:0,returning:false,W:[],wi:0});
+  if (d) Object.assign(S, d);
+  S.running = true;
+  $('start').classList.add('hide'); $('main').classList.remove('hide');
+  $('btnSimStep').classList.toggle('hide', !S.sim);
+  save(); refresh(); indoorCheck(); wake();
+}
+$('btnStart').onclick = async () => {
+  S.sim = false;
+  try{ const ok = await askPermissions(); if(!ok){ alert('Motion & compass permission is needed to track steps. You can still try the sensor-free test mode.'); return; } }catch(e){}
+  window.addEventListener('devicemotion', onMotion);
+  window.addEventListener('deviceorientationabsolute', onOrient, true);
+  window.addEventListener('deviceorientation', onOrient, true);
+  startGps(); enter(false);
+};
+$('btnResume').onclick = async () => {
+  S.sim = false;
+  try{ await askPermissions(); }catch(e){}
+  window.addEventListener('devicemotion', onMotion);
+  window.addEventListener('deviceorientationabsolute', onOrient, true);
+  window.addEventListener('deviceorientation', onOrient, true);
+  startGps(); enter(true);
+};
+$('btnSim').onclick = () => { S.sim = true; enter(false); };
+$('btnUp').onclick = () => changeFloor(+1);
+$('btnDown').onclick = () => changeFloor(-1);
+$('btnReturn').onclick = startReturn;
+$('btnCancelReturn').onclick = () => { S.returning=false; S.path.push({x:S.x,y:S.y,f:S.floor}); refresh(); };
+$('btnReset').onclick = () => { if(confirm('Erase this walk and start over from here?')){ localStorage.removeItem(STORE); location.reload(); } };
+$('btnSimStep').onclick = () => takeStep();
+window.addEventListener('keydown', e => {
+  if(!S.sim||!S.running) return;
+  if (e.key==='ArrowUp') takeStep();
+  if (e.key==='ArrowLeft') { S.simHeading = norm(S.simHeading-15); refresh(); }
+  if (e.key==='ArrowRight'){ S.simHeading = norm(S.simHeading+15); refresh(); }
+});
+if (load() && load().path && load().path.length>1) $('btnResume').classList.remove('hide');
+})();
+</script>
+</body>
+</html>
